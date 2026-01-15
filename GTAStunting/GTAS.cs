@@ -120,7 +120,7 @@ namespace GTAStunting
             // Action Replay Check
             // Native source: https://github.com/scripthookvdotnet/scripthookvdotnet/blob/main/source/scripting_v3/GTA.Native/NativeHashes.cs
             bool isRecording = Function.Call<bool>((Hash)0x1897CA71995A90B4); // IS_REPLAY_RECORDING
-
+            
             if (isRecording)
             {
                 showActionReplayWarning = false;
@@ -129,103 +129,128 @@ namespace GTAStunting
             {
                 showActionReplayWarning = true;
             }
-
+            
             wasRecording = isRecording;
 
             if (enableActionReplayWarning && showActionReplayWarning)
             {
-                Teleporter.OnTick();
+                DrawText("~r~Action Replay stopped! Press F2 to restart.", 0.5f, 0.05f, 0.5f, 255, 0, 0);
+            }
 
-                // Controller inputs for save/load (configurable via INI)
-                // This handles cases where keys are bound to Game Controls in the [Controls] section
-                if (control_save != ControlNone && IsInputJustActive(control_save) && IsModifierMet(key_save_modifier))
+            Teleporter.OnTick();
+            
+            // Debug logic state, to remove
+            bool justActive = IsInputJustActive(control_save);
+            bool modMet = IsModifierMet(key_save_modifier);
+
+
+            // Check for Control-based Action triggers (Keyboard section mapped to Controls)
+            // We do this in OnTick because OnKeyUp only handles Keys
+            if (control_save != ControlNone && justActive && modMet)
+            {
+                 Entity entity = GetControlledEntity();
+                 if (entity != null) Teleporter.Save(entity);
+            }
+            if (control_load != ControlNone && IsInputJustActive(control_load) && IsModifierMet(key_load_modifier))
+            {
+                 Teleporter.Load(ped);
+            }
+
+            // Controller inputs for save/load (configurable via INI)
+            Teleporter.OnTick();
+            
+            // CRITICAL: Update input tracking for IsInputJustActive references below
+            UpdateInputState();
+
+            // Controller inputs for save/load (configurable via INI)
+            // We check this here to support Game Controls bound to keyboard actions
+            if (control_save != ControlNone && IsInputJustActive(control_save) && IsModifierMet(key_save_modifier))
+            {
+                 Entity entity = GetControlledEntity();
+                 if (entity != null) Teleporter.Save(entity);
+            }
+            if (control_load != ControlNone && IsInputJustActive(control_load) && IsModifierMet(key_load_modifier))
+            {
+                 Teleporter.Load(ped);
+            }
+
+            // Only process actions when using a gamepad to avoid keyboard input triggering controller bindings
+            if (Game.LastInputMethod == InputMethod.GamePad)
+            {
+                // Controller specific logic (legacy/controller section)
+                bool saveModRequirementMet = (controllerSaveModifier == ControlNone) || IsInputActive(controllerSaveModifier);
+                bool saveJustPressed = IsInputJustActive(controllerSave);
+                
+                if (saveModRequirementMet && saveJustPressed)
                 {
-                    Entity entity = GetControlledEntity();
-                    if (entity != null) Teleporter.Save(entity);
+                    Entity controlledEntity = GetControlledEntity();
+                    if (controlledEntity != null)
+                        Teleporter.Save(controlledEntity);
                 }
-                if (control_load != ControlNone && IsInputJustActive(control_load) && IsModifierMet(key_load_modifier))
+                
+                bool loadModRequirementMet = (controllerLoadModifier == ControlNone) || IsInputActive(controllerLoadModifier);
+                bool loadJustPressed = IsInputJustActive(controllerLoad);
+
+                if (loadModRequirementMet && loadJustPressed)
                 {
                     Teleporter.Load(ped);
                 }
+            }
 
-                // Update our custom input state tracker (runs for both keyb/gamepad for debugging/script logic)
-                UpdateInputState();
+            // Keep weather synced when time is frozen
+            if (time_frozen && World.NextWeather != World.Weather)
+            {
+                World.NextWeather = World.Weather;
+            }
 
-                // Only process actions when using a gamepad to avoid keyboard input triggering controller bindings (Legacy/Controller Section)
-                if (Game.LastInputMethod == InputMethod.GamePad)
+            // Ghost town - remove traffic and peds
+            if (ghost_town)
+            {
+                Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0);
+                Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0);
+                Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0);
+            }
+
+            // Jetpack movement
+            if (Jetpack.is_active)
+            {
+                Vector3 direction = Vector3.Zero;
+                Entity controlledEntity = GetControlledEntity();
+                if (controlledEntity != null)
                 {
-                    // Save: Modifier + SaveButton Just Pressed
-                    bool saveModMet = (controllerSaveModifier == ControlNone) || IsInputActive(controllerSaveModifier);
-                    if (saveModMet && IsInputJustActive(controllerSave))
-                    {
-                        Entity controlledEntity = GetControlledEntity();
-                        if (controlledEntity != null)
-                            Teleporter.Save(controlledEntity);
-                    }
+                    if (Game.IsKeyPressed(key_jetpack_forward)) direction += controlledEntity.ForwardVector;
+                    if (Game.IsKeyPressed(key_jetpack_backward)) direction -= controlledEntity.ForwardVector;
+                    if (Game.IsKeyPressed(key_jetpack_up)) direction += Vector3.WorldUp;
+                    if (Game.IsKeyPressed(key_jetpack_down)) direction += Vector3.WorldDown;
+                    Jetpack.Move(direction);
+                }
+            }
 
-                    // Load: Modifier + LoadButton Just Pressed
-                    bool loadModMet = (controllerLoadModifier == ControlNone) || IsInputActive(controllerLoadModifier);
-                    if (loadModMet && IsInputJustActive(controllerLoad))
-                    {
-                        Teleporter.Load(ped);
-                    }
+            // Taxi boost handling
+            Vehicle currentVehicle = ped.CurrentVehicle;
+            if (currentVehicle != null && currentVehicle.Exists() && boostVehicleHashes.Contains(currentVehicle.Model.Hash))
+            {
+                if (TaxiBoost.boosting)
+                    TaxiBoost.HandleWallStick(currentVehicle);
+
+                if (Game.IsControlEnabled(GTA.Control.VehicleHeadlight))
+                    Game.DisableControlThisFrame(GTA.Control.VehicleHeadlight);
+
+                if (!TaxiBoost.boosting && Game.IsControlJustPressed(GTA.Control.VehicleHeadlight))
+                {
+                    TaxiBoost.Boost();
+                    return;
                 }
 
-                // Keep weather synced when time is frozen
-                if (time_frozen && World.NextWeather != World.Weather)
-                {
-                    World.NextWeather = World.Weather;
-                }
-
-                // Ghost town - remove traffic and peds
-                if (ghost_town)
-                {
-                    Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0);
-                    Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0);
-                    Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0);
-                }
-
-                // Jetpack movement
-                if (Jetpack.is_active)
-                {
-                    Vector3 direction = Vector3.Zero;
-                    Entity controlledEntity = GetControlledEntity();
-                    if (controlledEntity != null)
-                    {
-                        if (Game.IsKeyPressed(key_jetpack_forward)) direction += controlledEntity.ForwardVector;
-                        if (Game.IsKeyPressed(key_jetpack_backward)) direction -= controlledEntity.ForwardVector;
-                        if (Game.IsKeyPressed(key_jetpack_up)) direction += Vector3.WorldUp;
-                        if (Game.IsKeyPressed(key_jetpack_down)) direction += Vector3.WorldDown;
-                        Jetpack.Move(direction);
-                    }
-                }
-
-                // Taxi boost handling
-                Vehicle currentVehicle = ped.CurrentVehicle;
-                if (currentVehicle != null && currentVehicle.Exists() && boostVehicleHashes.Contains(currentVehicle.Model.Hash))
-                {
-                    if (TaxiBoost.boosting)
-                        TaxiBoost.HandleWallStick(currentVehicle);
-
-                    if (Game.IsControlEnabled(GTA.Control.VehicleHeadlight))
-                        Game.DisableControlThisFrame(GTA.Control.VehicleHeadlight);
-
-                    if (!TaxiBoost.boosting && Game.IsControlJustPressed(GTA.Control.VehicleHeadlight))
-                    {
-                        TaxiBoost.Boost();
-                        return;
-                    }
-
-                    if (TaxiBoost.boosting && Game.IsControlJustReleased(GTA.Control.VehicleHeadlight))
-                        TaxiBoost.StopBoost();
-                }
+                if (TaxiBoost.boosting && Game.IsControlJustReleased(GTA.Control.VehicleHeadlight))
+                    TaxiBoost.StopBoost();
             }
         }
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             // Currently unused, but required for event subscription
-        }
+        } 
 
         private void OnKeyUp(object sender, KeyEventArgs e)
         {
