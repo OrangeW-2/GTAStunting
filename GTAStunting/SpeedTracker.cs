@@ -15,7 +15,7 @@ namespace GTAStunting
     {
         #region Constants
 
-        private static float RECORD_INTERVAL = 0.033f; // ~30 samples per second
+        private static float RECORD_INTERVAL = 0.033f;
 
         #endregion
 
@@ -126,7 +126,7 @@ namespace GTAStunting
                 pos = player.Character.Position;
             }
 
-            // Detect lean input (0 = neutral, 1 = forward, 2 = back)
+            // Detect lean input (0=neutral, 1=forward, 2=back)
             byte leanState = 0;
             if (vehicle != null && vehicle.Exists())
             {

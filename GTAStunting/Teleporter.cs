@@ -93,13 +93,7 @@ namespace GTAStunting
         public static Vector3 savedVelocityForFix;
         public static bool fixIsStatic = true;
 
-        // -- Stubs for GTAS compatibility --
         public static int idx = 0;
-
-        // ========================================================================
-        // 1. Default Save/Load
-        // ========================================================================
-        // (Save matches previous edit, skipped)
 
         public static void Save(Entity entity)
         {
@@ -128,10 +122,6 @@ namespace GTAStunting
             GTAS.Notify("Pos Loaded");
         }
 
-        // ========================================================================
-        // 2. With-Speed Save/Load
-        // ========================================================================
-
         public static void LoadWithSpeed(Ped ped)
         {
             if (!mainPoint.IsSet)
@@ -144,10 +134,6 @@ namespace GTAStunting
             LoadSecondVehicle();
             GTAS.Notify($"Loaded ({(mainPoint.Speed * 3.6f):F0} KPH)");
         }
-
-        // ========================================================================
-        // 3. Second Vehicle Save/Load
-        // ========================================================================
 
         public static void SaveSecondVehicle()
         {
@@ -227,10 +213,6 @@ namespace GTAStunting
             return null;
         }
 
-        // ========================================================================
-        // Core Logic
-        // ========================================================================
-
         private static string LoadInternal(Ped ped, TeleportPoint pt)
         {
             Vehicle v = null;
@@ -272,30 +254,25 @@ namespace GTAStunting
         {
             bool isStatic = (pt.Speed == 0);
             
-            // -- PHASE 1: Stop all motion instantly --
+            // Stop all motion
             Function.Call(Hash.SET_ENTITY_VELOCITY, v, 0f, 0f, 0f);
             Function.Call((Hash)0x8339643499D1222E, v, 0f, 0f, 0f); // SET_ENTITY_ANGULAR_VELOCITY
-            
-            // Disable collision temporarily for clean placement
+
             v.IsCollisionEnabled = false;
-            
-            // For static teleports, freeze to prevent physics interference
+
             if (isStatic)
             {
                 v.IsPositionFrozen = true;
             }
             
-            // -- PHASE 2: Set Position --
+            // Set position and rotation
             v.Position = pt.Position;
-            
-            // -- PHASE 3: Set Rotation (Euler, reliable) --
             Function.Call(Hash.SET_ENTITY_ROTATION, v, pt.Rotation.X, pt.Rotation.Y, pt.Rotation.Z, 2, true);
             v.Rotation = pt.Rotation;
-            
-            // -- PHASE 4: Set Velocity --
+
+            // Set velocity
             if (!isStatic)
             {
-                // Wake physics
                 Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, v, pt.Speed);
                 v.Velocity = pt.Velocity;
                 // SET_ENTITY_ANGULAR_VELOCITY
@@ -307,7 +284,6 @@ namespace GTAStunting
                 Function.Call(Hash.SET_ENTITY_VELOCITY, v, 0f, 0f, 0f);
             }
             
-            // -- PHASE 5: Re-enable collision --
             v.IsCollisionEnabled = true;
             
             // Multi-frame enforcement setup
@@ -320,8 +296,6 @@ namespace GTAStunting
             savedVelocityForFix = isStatic ? Vector3.Zero : pt.Velocity;
             
             fixIsStatic = isStatic;
-            
-            // Use 10 frames for ALL teleports to allow "Hard Sync" to override physics stabilizer
             angleFixFrames = 10;
         }
 
@@ -343,14 +317,12 @@ namespace GTAStunting
                 
                 if (vFix != null && vFix.Exists())
                 {
-                    // "Hard Sync" Enforcement - Override physics engine completely
                     vFix.Position = savedPositionForFix;
                     vFix.Rotation = savedRotationForFix;
                     vFix.SteeringAngle = savedSteeringAngleForFix;
 
                     if (fixIsStatic)
                     {
-                        // Static: Keep frozen and kill velocity
                         vFix.IsPositionFrozen = true;
                         vFix.Velocity = Vector3.Zero;
                         vFix.RotationVelocity = Vector3.Zero;
@@ -358,9 +330,8 @@ namespace GTAStunting
                     }
                     else
                     {
-                        // Moving: Force exact velocity vector
                         vFix.Velocity = savedVelocityForFix;
-                        vFix.RotationVelocity = Vector3.Zero; // Kill induced spin
+                        vFix.RotationVelocity = Vector3.Zero;
                     }
                 }
 

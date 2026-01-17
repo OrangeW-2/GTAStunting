@@ -68,8 +68,6 @@ namespace GTAStunting
         private GTA.Control controllerLoadModifier;
         private const GTA.Control ControlNone = (GTA.Control)(-1);
 
-        // Simplified Input Tracking
-        // We track specific controls of interest by their raw values each frame
         private HashSet<GTA.Control> currentFrameInputs = new HashSet<GTA.Control>();
         private HashSet<GTA.Control> previousFrameInputs = new HashSet<GTA.Control>();
         private const float CONTROL_PRESSED_THRESHOLD = 0.5f;
@@ -117,8 +115,6 @@ namespace GTAStunting
             SteeringManager.Update();
             GhostRecorder.Update();
 
-            // Action Replay Check
-            // Native source: https://github.com/scripthookvdotnet/scripthookvdotnet/blob/main/source/scripting_v3/GTA.Native/NativeHashes.cs
             bool isRecording = Function.Call<bool>((Hash)0x1897CA71995A90B4); // IS_REPLAY_RECORDING
             
             if (isRecording)
@@ -138,62 +134,40 @@ namespace GTAStunting
             }
 
             Teleporter.OnTick();
-            
-            // Debug logic state, to remove
-            bool justActive = IsInputJustActive(control_save);
-            bool modMet = IsModifierMet(key_save_modifier);
-
-
-            // Check for Control-based Action triggers (Keyboard section mapped to Controls)
-            // We do this in OnTick because OnKeyUp only handles Keys
-            if (control_save != ControlNone && justActive && modMet)
-            {
-                 Entity entity = GetControlledEntity();
-                 if (entity != null) Teleporter.Save(entity);
-            }
-            if (control_load != ControlNone && IsInputJustActive(control_load) && IsModifierMet(key_load_modifier))
-            {
-                 Teleporter.Load(ped);
-            }
-
-            // Controller inputs for save/load (configurable via INI)
-            Teleporter.OnTick();
-            
-            // CRITICAL: Update input tracking for IsInputJustActive references below
             UpdateInputState();
 
-            // Controller inputs for save/load (configurable via INI)
-            // We check this here to support Game Controls bound to keyboard actions
+            // Control-based save/load from [Controls] section (keyboard mapped to GTA.Control)
             if (control_save != ControlNone && IsInputJustActive(control_save) && IsModifierMet(key_save_modifier))
             {
-                 Entity entity = GetControlledEntity();
-                 if (entity != null) Teleporter.Save(entity);
+                Entity entity = GetControlledEntity();
+                if (entity != null) Teleporter.Save(entity);
             }
             if (control_load != ControlNone && IsInputJustActive(control_load) && IsModifierMet(key_load_modifier))
             {
-                 Teleporter.Load(ped);
+                Teleporter.Load(ped);
             }
 
-            // Only process actions when using a gamepad to avoid keyboard input triggering controller bindings
+            // Controller-specific bindings from [Controller] section (only when using gamepad)
             if (Game.LastInputMethod == InputMethod.GamePad)
             {
-                // Controller specific logic (legacy/controller section)
-                bool saveModRequirementMet = (controllerSaveModifier == ControlNone) || IsInputActive(controllerSaveModifier);
-                bool saveJustPressed = IsInputJustActive(controllerSave);
-                
-                if (saveModRequirementMet && saveJustPressed)
+                // Skip if same as control_save/control_load to prevent double-triggering
+                if (controllerSave != control_save)
                 {
-                    Entity controlledEntity = GetControlledEntity();
-                    if (controlledEntity != null)
-                        Teleporter.Save(controlledEntity);
+                    bool saveModMet = (controllerSaveModifier == ControlNone) || IsInputActive(controllerSaveModifier);
+                    if (saveModMet && IsInputJustActive(controllerSave))
+                    {
+                        Entity entity = GetControlledEntity();
+                        if (entity != null) Teleporter.Save(entity);
+                    }
                 }
                 
-                bool loadModRequirementMet = (controllerLoadModifier == ControlNone) || IsInputActive(controllerLoadModifier);
-                bool loadJustPressed = IsInputJustActive(controllerLoad);
-
-                if (loadModRequirementMet && loadJustPressed)
+                if (controllerLoad != control_load)
                 {
-                    Teleporter.Load(ped);
+                    bool loadModMet = (controllerLoadModifier == ControlNone) || IsInputActive(controllerLoadModifier);
+                    if (loadModMet && IsInputJustActive(controllerLoad))
+                    {
+                        Teleporter.Load(ped);
+                    }
                 }
             }
 
@@ -365,11 +339,8 @@ namespace GTAStunting
 
         private void LoadSettings(ScriptSettings settings)
         {
-            // Position save/load (Hybrid Parsing)
             ParseHybrid(settings, "Controls", "Save Position", "Y", out key_save, out control_save);
-            // key_save_modifier parsed late via ParseControl
             ParseHybrid(settings, "Controls", "Load Position", "E", out key_load, out control_load);
-            // key_load_modifier parsed later via ParseControl
             Enum.TryParse(settings.GetValue("Controls", "Save with Speed", "OemCloseBrackets"), out key_save_momentum);
             Enum.TryParse(settings.GetValue("Controls", "Load with Speed", "OemOpenBrackets"), out key_load_momentum);
             Enum.TryParse(settings.GetValue("Controls", "Save Second Vehicle", "N"), out key_save_second_vehicle);
@@ -407,7 +378,6 @@ namespace GTAStunting
             Enum.TryParse(settings.GetValue("Controls", "Ghost Record", "T"), out key_ghost_record);
 
             // Controller bindings
-            // Helper for nullable parsing
             GTA.Control ParseControl(string section, string key, string defaultName)
             {
                  string val = settings.GetValue(section, key, defaultName);
@@ -420,12 +390,9 @@ namespace GTAStunting
             controllerLoad = ParseControl("Controller", "Load", "VehicleHorn");
             controllerSaveModifier = ParseControl("Controller", "SaveModifier", "None");
             controllerLoadModifier = ParseControl("Controller", "LoadModifier", "None");
-
-            // Keyboard Modifiers (now Game Controls)
             key_save_modifier = ParseControl("Controls", "Save Position Modifier", "None");
             key_load_modifier = ParseControl("Controls", "Load Position Modifier", "None");
 
-            // Helper for Hybrid Parsing
             void ParseHybrid(ScriptSettings s, string section, string key, string defaultVal, out Keys outKey, out GTA.Control outControl)
             {
                 string val = s.GetValue(section, key, defaultVal);
@@ -505,20 +472,15 @@ namespace GTAStunting
         }
 
         /// <summary>
-        /// Updates the state of all monitored inputs. 
-        /// Should be called once per frame in OnTick.
+        /// Updates the state of all monitored inputs.
         /// </summary>
         private void UpdateInputState()
         {
-            // Swap sets to reuse memory
             var temp = previousFrameInputs;
             previousFrameInputs = currentFrameInputs;
             currentFrameInputs = temp;
-            
-            // Clear new current set
             currentFrameInputs.Clear();
-            
-            // List of controls we care about checking this frame
+
             CheckAndTrackInput(controllerSave);
             CheckAndTrackInput(controllerLoad);
             CheckAndTrackInput(controllerSaveModifier);
@@ -532,8 +494,6 @@ namespace GTAStunting
         private void CheckAndTrackInput(GTA.Control control)
         {
             if (control == ControlNone) return;
-            
-            // Use raw value to bypass GTA's blocked input issues
             if (Game.GetDisabledControlValueNormalized(control) >= CONTROL_PRESSED_THRESHOLD)
             {
                 currentFrameInputs.Add(control);

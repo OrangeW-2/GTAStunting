@@ -165,10 +165,9 @@ namespace GTAStunting
                     DrawLegend(savedAttempts);
                 }
 
-                // Draw 3D ghost trails if mode includes ghost lines
+                // Draw 3D ghost trails
                 if (CurrentMode == DisplayMode.GhostLinesOnly || CurrentMode == DisplayMode.GhostAndGraph)
                 {
-                    // Use high precision (12Hz) for GhostLinesOnly, standard (3Hz) for mixed mode
                     int stride = (CurrentMode == DisplayMode.GhostLinesOnly) ? 1 : 4;
                     Draw3DTrails(savedAttempts, stride);
                 }

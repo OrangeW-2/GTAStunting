@@ -8,8 +8,7 @@ using GTA.Native;
 namespace GTAStunting
 {
     /// <summary>
-    /// Records and plays back vehicle state for "ghost driving" the second vehicle.
-    /// Uses Hard Sync (Position/Rotation/Velocity replay) for maximum stunting precision.
+    /// Records and plays back vehicle state for ghost vehicle playback.
     /// Supports persistent save/load to file.
     /// </summary>
     public static class GhostRecorder
