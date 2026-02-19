@@ -113,6 +113,17 @@ namespace GTAStunting
                     currentHeight = player.Character.Position.Z - baseHeight;
                 }
             }
+
+            // Override with scrobble record speed when scrubbing
+            if (AttemptScrobbler.IsActive && AttemptScrobbler.TargetAttempt != null)
+            {
+                var records = AttemptScrobbler.TargetAttempt.Records;
+                int idx = AttemptScrobbler.CurrentRecordIndex;
+                if (records != null && idx >= 0 && idx < records.Count)
+                {
+                    currentSpeed = records[idx].Speed * 3.6f;
+                }
+            }
         }
 
         /// <summary>
@@ -130,11 +141,12 @@ namespace GTAStunting
                 List<Attempt> savedAttempts = SpeedTracker.SavedAttempts;
                 Attempt currentAttempt = SpeedTracker.CurrentAttempt;
 
+                // Always draw speed text in all non-Off modes
+                DrawText($"{currentSpeed:F0} km/h", GRAPH_X, GRAPH_Y - 0.045f, 0.55f, 255, 255, 0);
+
                 // Draw graph UI if mode includes graph
                 if (CurrentMode == DisplayMode.GhostAndGraph || CurrentMode == DisplayMode.GraphOnly)
                 {
-                    // Draw Text FIRST to ensure visibility (priority over lines)
-                    DrawText($"{currentSpeed:F0} km/h", GRAPH_X, GRAPH_Y - 0.045f, 0.55f, 255, 255, 0);
                     DrawText($"Ghosts: {savedAttempts.Count}/3", GRAPH_X + GRAPH_WIDTH / 2f, GRAPH_Y - 0.025f, 0.25f, 200, 200, 200);
 
                     // Draw graph background
@@ -156,20 +168,22 @@ namespace GTAStunting
                     float yMax = GetMaxVisibleSpeed(currentAttempt, savedAttempts, startT, endT) * 1.1f;
                     if (yMax < 50f) yMax = 50f;
 
-                    // Draw current attempt
+                    // Draw current attempt with adaptive stride
                     if (currentAttempt != null && currentAttempt.Records.Count > 0)
-                        DrawAttemptLine2D(currentAttempt.Records, yMax, startT, endT, 255, 255, 0, 255, 0.003f, 2);
+                    {
+                        int currentStride = Math.Max(2, currentAttempt.Records.Count / (MAX_UI_PRIMITIVES / 2));
+                        DrawAttemptLine2D(currentAttempt.Records, yMax, startT, endT, 255, 255, 0, 255, 0.003f, currentStride);
+                    }
 
                     // Draw saved attempts
                     DrawSavedAttempts2D(savedAttempts, yMax, startT, endT);
                     DrawLegend(savedAttempts);
                 }
 
-                // Draw 3D ghost trails
+                // Draw 3D ghost trails with adaptive stride
                 if (CurrentMode == DisplayMode.GhostLinesOnly || CurrentMode == DisplayMode.GhostAndGraph)
                 {
-                    int stride = (CurrentMode == DisplayMode.GhostLinesOnly) ? 1 : 4;
-                    Draw3DTrails(savedAttempts, stride);
+                    Draw3DTrails(savedAttempts);
                 }
             }
             catch { }
@@ -243,7 +257,8 @@ namespace GTAStunting
             for (int i = 0; i < savedAttempts.Count; i++)
             {
                 GetColor(i, out int r, out int g, out int b);
-                DrawAttemptLine2D(savedAttempts[i].Records, yMax, startT, endT, r, g, b, 150, 0.002f, 3);
+                int stride = Math.Max(3, savedAttempts[i].Records.Count / (MAX_UI_PRIMITIVES / (savedAttempts.Count + 1)));
+                DrawAttemptLine2D(savedAttempts[i].Records, yMax, startT, endT, r, g, b, 150, 0.002f, stride);
             }
         }
 
@@ -263,12 +278,17 @@ namespace GTAStunting
             }
         }
 
-        private static void Draw3DTrails(List<Attempt> attempts, int stride)
+        private static void Draw3DTrails(List<Attempt> attempts)
         {
             if (worldPrimitives > MAX_WORLD_PRIMITIVES) return;
 
             float maxDistSq = 22500f; // 150m squared
-            Vector3 playerPos = Game.Player.Character.Position;
+            float minSegLenSq = 25f;  // 5m minimum segment length squared
+
+            Vector3 camPos = Function.Call<Vector3>(Hash.GET_GAMEPLAY_CAM_COORD);
+
+            // Per-attempt budget as a safety cap
+            int budgetPerAttempt = attempts.Count > 0 ? (MAX_WORLD_PRIMITIVES - 40) / attempts.Count : MAX_WORLD_PRIMITIVES;
 
             for (int i = 0; i < attempts.Count; i++)
             {
@@ -277,41 +297,68 @@ namespace GTAStunting
 
                 GetColor(i, out int r, out int g, out int b);
 
-                // Draw trail lines
-                for (int j = 0; j < records.Count - stride; j += stride)
-                {
-                    if (worldPrimitives > MAX_WORLD_PRIMITIVES) break;
+                // Spatial decimation: draw a line segment only when the trail
+                // has moved at least minSegLen from the last drawn point.
+                Vector3 lastDrawnPos = records[0].Position;
+                bool chainActive = false; // whether lastDrawnPos is connectable
+                int linesDrawn = 0;
 
-                    Vector3 pos1 = records[j].Position;
-                    if (pos1.DistanceToSquared(playerPos) <= maxDistSq)
-                    {
-                        Vector3 pos2 = records[j + stride].Position;
-                        Function.Call(Hash.DRAW_LINE, pos1.X, pos1.Y, pos1.Z, pos2.X, pos2.Y, pos2.Z, r, g, b, 200);
-                        worldPrimitives++;
-                    }
-                }
+                // Check if the starting point is in range to begin the chain
+                if ((lastDrawnPos - camPos).LengthSquared() <= maxDistSq)
+                    chainActive = true;
 
-                // Draw lean markers (state transitions only)
                 for (int j = 1; j < records.Count; j++)
                 {
+                    if (linesDrawn >= budgetPerAttempt || worldPrimitives > MAX_WORLD_PRIMITIVES) break;
+
+                    Vector3 pos = records[j].Position;
+                    float camDistSq = (pos - camPos).LengthSquared();
+
+                    // Out of render range: break the chain so we don't draw
+                    // long lines across the map when the trail re-enters range
+                    if (camDistSq > maxDistSq)
+                    {
+                        chainActive = false;
+                        continue;
+                    }
+
+                    // Check if we've moved far enough from the last drawn point
+                    float segDistSq = (pos - lastDrawnPos).LengthSquared();
+                    if (segDistSq < minSegLenSq) continue;
+
+                    // Draw the segment if we have a connected chain
+                    if (chainActive)
+                    {
+                        Function.Call(Hash.DRAW_LINE,
+                            lastDrawnPos.X, lastDrawnPos.Y, lastDrawnPos.Z,
+                            pos.X, pos.Y, pos.Z, r, g, b, 200);
+                        worldPrimitives++;
+                        linesDrawn++;
+                    }
+
+                    lastDrawnPos = pos;
+                    chainActive = true;
+                }
+
+                // Draw lean markers (state transitions only, within range)
+                for (int k = 1; k < records.Count; k++)
+                {
                     if (worldPrimitives > MAX_WORLD_PRIMITIVES) break;
 
-                    byte prevLean = records[j - 1].LeanState;
-                    byte currLean = records[j].LeanState;
+                    byte prevLean = records[k - 1].LeanState;
+                    byte currLean = records[k].LeanState;
 
-                    // Draw marker only on input start (state change to non-neutral)
                     if (currLean != prevLean && currLean != 0)
                     {
-                        Vector3 pos = records[j].Position;
-                        if (pos.DistanceToSquared(playerPos) <= maxDistSq)
-                        {
-                            float size = 0.1f;
-                            if (currLean == 1) // Forward = Cyan
-                                Function.Call(Hash.DRAW_BOX, pos.X - size, pos.Y - size, pos.Z - size, pos.X + size, pos.Y + size, pos.Z + size, 0, 255, 255, 200);
-                            else if (currLean == 2) // Back = Red
-                                Function.Call(Hash.DRAW_BOX, pos.X - size, pos.Y - size, pos.Z - size, pos.X + size, pos.Y + size, pos.Z + size, 255, 0, 0, 200);
-                            worldPrimitives++;
-                        }
+                        Vector3 pos = records[k].Position;
+                        if ((pos - camPos).LengthSquared() > maxDistSq) continue;
+
+                        float size = 0.1f;
+                        if (currLean == 1)
+                            Function.Call(Hash.DRAW_BOX, pos.X - size, pos.Y - size, pos.Z - size, pos.X + size, pos.Y + size, pos.Z + size, 0, 255, 255, 200);
+                        else if (currLean == 2)
+                            Function.Call(Hash.DRAW_BOX, pos.X - size, pos.Y - size, pos.Z - size, pos.X + size, pos.Y + size, pos.Z + size, 255, 0, 0, 200);
+                        worldPrimitives++;
                     }
                 }
             }

@@ -1,6 +1,7 @@
 ﻿using System;
 using GTA;
 using GTA.Math;
+using System.Collections.Generic;
 using GTA.Native;
 
 namespace GTAStunting
@@ -24,6 +25,8 @@ namespace GTAStunting
             public float Roll;
             public float Pitch;
             public float SteeringAngle;
+            public float CameraRelativeHeading;
+            public float CameraRelativePitch;
             public bool IsSet;
 
             public TeleportPoint(Entity e)
@@ -39,6 +42,8 @@ namespace GTAStunting
                     Roll = 0f;
                     Pitch = 0f;
                     SteeringAngle = 0f;
+                    CameraRelativeHeading = 0f;
+                    CameraRelativePitch = 0f;
                     IsSet = false;
                     return;
                 }
@@ -70,21 +75,21 @@ namespace GTAStunting
                 Roll = Function.Call<float>((Hash)0x831E0242595560DF, e);
                 Pitch = Function.Call<float>((Hash)0xD45DC2893621E1FE, e);
 
+                // Capture camera state
+                CameraRelativeHeading = Function.Call<float>(Hash.GET_GAMEPLAY_CAM_RELATIVE_HEADING);
+                CameraRelativePitch = Function.Call<float>(Hash.GET_GAMEPLAY_CAM_RELATIVE_PITCH);
+
                 IsSet = true;
             }
         }
 
-        // -- State --
-        private static TeleportPoint mainPoint;
 
+        private static TeleportPoint mainPoint;
         private static Vehicle secondVehicle;
         public static TeleportPoint secondPoint = new TeleportPoint(null);
         private static bool hasSecondVehicle = false;
-
-        // -- Fix State --
         public static int speedTeleportFixFrames = 0;
         public static Vehicle speedTeleportVehicle = null;
-        // Multi-frame fixes
         public static int angleFixFrames = 0;
         public static Vehicle lastTeleportedVehicle = null;
         public static Vector3 savedRotationForFix;
@@ -93,11 +98,18 @@ namespace GTAStunting
         public static Vector3 savedVelocityForFix;
         public static bool fixIsStatic = true;
 
+        private static int primaryAngleFixFrames = 0;
+        private static Vehicle primaryTeleportedVehicle = null;
+        private static Vector3 primarySavedRotationForFix;
+        private static float primarySavedSteeringAngleForFix;
+        private static Vector3 primarySavedPositionForFix;
+        private static Vector3 primarySavedVelocityForFix;
+        private static bool primaryFixIsStatic = true;
+
         public static int idx = 0;
 
         public static void Save(Entity entity)
         {
-            // Ensure Mission Entity to prevent aggressive culling/physics takeover
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, entity, true, true);
             
             mainPoint = new TeleportPoint(entity);
@@ -111,7 +123,6 @@ namespace GTAStunting
                 GTAS.Notify("Position has not been set!");
                 return;
             }
-            // Load with 0 speed/velocity
             TeleportPoint pt = mainPoint;
             pt.Speed = 0;
             pt.Velocity = Vector3.Zero;
@@ -129,7 +140,6 @@ namespace GTAStunting
                 GTAS.Notify("Position has not been set!");
                 return;
             }
-            // Load with saved speed/velocity (using the saved point directly)
             LoadInternal(ped, mainPoint);
             LoadSecondVehicle();
             GTAS.Notify($"Loaded ({(mainPoint.Speed * 3.6f):F0} KPH)");
@@ -191,7 +201,6 @@ namespace GTAStunting
                 return;
             }
 
-            // Use temp point with 0 speed for second vehicle
             TeleportPoint pt = secondPoint;
             pt.Velocity = Vector3.Zero;
             pt.RotationVelocity = Vector3.Zero;
@@ -228,18 +237,28 @@ namespace GTAStunting
                 ped.SetIntoVehicle(v, VehicleSeat.Driver);
             }
 
-            // Start tracking speed run
             SpeedTracker.StartRecording();
-
-            // Start ghost vehicle playback
             GhostRecorder.StartPlayback();
 
             if (v != null)
             {
-                if (v.IsDead) v.Repair();
                 v.Repair();
                 v.Wash();
+                Function.Call(Hash.STOP_ENTITY_FIRE, v.Handle);
+                Function.Call(Hash.STOP_ENTITY_FIRE, ped.Handle);
+                
                 TeleportVehicle(v, pt);
+
+                primaryTeleportedVehicle = lastTeleportedVehicle;
+                primaryAngleFixFrames = angleFixFrames;
+                primarySavedRotationForFix = savedRotationForFix;
+                primarySavedSteeringAngleForFix = savedSteeringAngleForFix;
+                primarySavedPositionForFix = savedPositionForFix;
+                primarySavedVelocityForFix = savedVelocityForFix;
+                primaryFixIsStatic = fixIsStatic;
+                
+                lastTeleportedVehicle = null;
+                angleFixFrames = 0;
             }
             else
             {
@@ -247,17 +266,19 @@ namespace GTAStunting
                 ped.Rotation = pt.Rotation;
             }
 
+            GTAS.RestartActionReplay();
+
+            Function.Call(Hash.SET_GAMEPLAY_CAM_RELATIVE_HEADING, pt.CameraRelativeHeading);
+            Function.Call(Hash.SET_GAMEPLAY_CAM_RELATIVE_PITCH, pt.CameraRelativePitch, 1f);
+
             return result;
         }
 
-        private static void TeleportVehicle(Vehicle v, TeleportPoint pt)
+        public static void TeleportVehicle(Vehicle v, TeleportPoint pt)
         {
             bool isStatic = (pt.Speed == 0);
-            
-            // Stop all motion
             Function.Call(Hash.SET_ENTITY_VELOCITY, v, 0f, 0f, 0f);
             Function.Call((Hash)0x8339643499D1222E, v, 0f, 0f, 0f); // SET_ENTITY_ANGULAR_VELOCITY
-
             v.IsCollisionEnabled = false;
 
             if (isStatic)
@@ -265,17 +286,14 @@ namespace GTAStunting
                 v.IsPositionFrozen = true;
             }
             
-            // Set position and rotation
             v.Position = pt.Position;
             Function.Call(Hash.SET_ENTITY_ROTATION, v, pt.Rotation.X, pt.Rotation.Y, pt.Rotation.Z, 2, true);
             v.Rotation = pt.Rotation;
-
-            // Set velocity
             if (!isStatic)
             {
-                Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, v, pt.Speed);
+                float forwardSpeed = Vector3.Dot(pt.Velocity, v.ForwardVector);
+                Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, v, forwardSpeed);
                 v.Velocity = pt.Velocity;
-                // SET_ENTITY_ANGULAR_VELOCITY
                 Function.Call((Hash)0x8339643499D1222E, v, pt.RotationVelocity.X, pt.RotationVelocity.Y, pt.RotationVelocity.Z);
             }
             else
@@ -284,24 +302,22 @@ namespace GTAStunting
                 Function.Call(Hash.SET_ENTITY_VELOCITY, v, 0f, 0f, 0f);
             }
             
+            // Note: Damage prevention is handled by Toggle Vulnerable (L key)
+
             v.IsCollisionEnabled = true;
             
-            // Multi-frame enforcement setup
             lastTeleportedVehicle = v;
-            
-            // Store target state for Hard Sync
             savedRotationForFix = pt.Rotation;
             savedSteeringAngleForFix = pt.SteeringAngle;
             savedPositionForFix = pt.Position;
             savedVelocityForFix = isStatic ? Vector3.Zero : pt.Velocity;
             
             fixIsStatic = isStatic;
-            angleFixFrames = 10;
+            angleFixFrames = isStatic ? 10 : 0;
         }
 
         public static void OnTick()
         {
-            // Speed Teleport Fix (Acceleration Lockout)
             if (speedTeleportFixFrames > 0)
             {
                 speedTeleportFixFrames--;
@@ -309,7 +325,54 @@ namespace GTAStunting
                 Function.Call(Hash.SET_CONTROL_VALUE_NEXT_FRAME, 0, (int)GTA.Control.VehicleBrake, 1.0f);
             }
 
-            // Hard Sync Physics Fix
+            if (primaryAngleFixFrames > 0)
+            {
+                primaryAngleFixFrames--;
+                Vehicle vFix = primaryTeleportedVehicle;
+                
+                if (vFix != null && vFix.Exists())
+                {
+                    vFix.Position = primarySavedPositionForFix;
+                    vFix.Rotation = primarySavedRotationForFix;
+                    vFix.SteeringAngle = primarySavedSteeringAngleForFix;
+
+                    if (primaryFixIsStatic)
+                    {
+                        vFix.IsPositionFrozen = true;
+                        vFix.Velocity = Vector3.Zero;
+                        vFix.RotationVelocity = Vector3.Zero;
+                        Function.Call(Hash.SET_ENTITY_VELOCITY, vFix, 0f, 0f, 0f);
+                    }
+                    else
+                    {
+                        vFix.Velocity = primarySavedVelocityForFix;
+                        vFix.RotationVelocity = Vector3.Zero;
+                    }
+                }
+
+                // Finalize on last frame
+                if (primaryAngleFixFrames == 0)
+                {
+                    if (vFix != null && vFix.Exists())
+                    {
+                        if (primaryFixIsStatic)
+                        {
+                            vFix.IsPositionFrozen = false;
+                        }
+                        else
+                        {
+                            // Re-engage drivetrain after 10 frames of direct velocity sets
+                            // (property-based velocity sets bypass the drivetrain, leaving it dead)
+                            float speed = primarySavedVelocityForFix.Length();
+                            Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, vFix.Handle, speed);
+                            vFix.Velocity = primarySavedVelocityForFix;
+                        }
+                    }
+                    primaryTeleportedVehicle = null;
+                }
+            }
+
+            // Secondary Vehicle Hard Sync Physics Fix
             if (angleFixFrames > 0)
             {
                 angleFixFrames--;
@@ -335,12 +398,22 @@ namespace GTAStunting
                     }
                 }
 
-                // Unfreeze on last frame
+                // Finalize secondary vehicle on last frame
                 if (angleFixFrames == 0)
                 {
-                    if (fixIsStatic && vFix != null && vFix.Exists())
+                    if (vFix != null && vFix.Exists())
                     {
-                        vFix.IsPositionFrozen = false;
+                        if (fixIsStatic)
+                        {
+                            vFix.IsPositionFrozen = false;
+                        }
+                        else
+                        {
+                            // Re-engage drivetrain after direct velocity sets
+                            float speed = savedVelocityForFix.Length();
+                            Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, vFix.Handle, speed);
+                            vFix.Velocity = savedVelocityForFix;
+                        }
                     }
                     lastTeleportedVehicle = null;
                 }

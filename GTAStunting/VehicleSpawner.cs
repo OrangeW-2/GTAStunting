@@ -46,8 +46,8 @@ namespace GTAStunting
                 vehicles[0] = World.CreateVehicle(model, position, Game.Player.Character.Heading + 90f);
                 UpgradeVehicle(vehicles[0]);
 
-                // Set vehicle proofs
-                Function.Call(Hash.SET_ENTITY_PROOFS, vehicles[0], true, true, true, false, true, false, 0, true);
+                // Set vehicle proofs (BulletProof = false to allow stancing)
+                Function.Call(Hash.SET_ENTITY_PROOFS, vehicles[0], false, true, true, false, true, false, 0, true);
 
                 GTAS.Notify("Spawned " + vehicles[0].LocalizedName);
             }
@@ -80,9 +80,9 @@ namespace GTAStunting
                 Function.Call(Hash.TOGGLE_VEHICLE_MOD, vehicle, (int)modType, true);
             }
 
-            // Make tires and wheels unbreakable
-            Function.Call(Hash.SET_VEHICLE_TYRES_CAN_BURST, vehicle, false);
-            Function.Call(Hash.SET_VEHICLE_WHEELS_CAN_BREAK, vehicle, false);
+            // Allow tires to burst and wheels to break for stancing glitches
+            Function.Call(Hash.SET_VEHICLE_TYRES_CAN_BURST, vehicle, true);
+            Function.Call(Hash.SET_VEHICLE_WHEELS_CAN_BREAK, vehicle, true);
 
             vehicle.Mods.WindowTint = VehicleWindowTint.PureBlack;
         }

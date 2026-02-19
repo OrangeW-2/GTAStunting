@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using GTA;
 using GTA.Math;
@@ -108,6 +109,11 @@ namespace GTAStunting
 
         public static void StartPlayback()
         {
+            if (!GTAS.GhostPlaybackEnabled)
+            {
+                return;
+            }
+
             // Try to load from file if no data in memory
             if (frames.Count == 0)
             {
@@ -267,7 +273,12 @@ namespace GTAStunting
 
                     foreach (GhostFrame f in frames)
                     {
-                        writer.WriteLine($"{f.Time:F4},{f.Position.X:F3},{f.Position.Y:F3},{f.Position.Z:F3},{f.Rotation.X:F3},{f.Rotation.Y:F3},{f.Rotation.Z:F3},{f.Velocity.X:F3},{f.Velocity.Y:F3},{f.Velocity.Z:F3},{f.SteeringAngle:F3},{f.Speed:F2}");
+                        writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                            "{0:F4},{1:F6},{2:F6},{3:F6},{4:F6},{5:F6},{6:F6},{7:F6},{8:F6},{9:F6},{10:F6},{11:F4}",
+                            f.Time, f.Position.X, f.Position.Y, f.Position.Z,
+                            f.Rotation.X, f.Rotation.Y, f.Rotation.Z,
+                            f.Velocity.X, f.Velocity.Y, f.Velocity.Z,
+                            f.SteeringAngle, f.Speed));
                     }
                 }
             }
@@ -307,12 +318,21 @@ namespace GTAStunting
 
                     GhostFrame f = new GhostFrame
                     {
-                        Time = float.Parse(parts[0]),
-                        Position = new Vector3(float.Parse(parts[1]), float.Parse(parts[2]), float.Parse(parts[3])),
-                        Rotation = new Vector3(float.Parse(parts[4]), float.Parse(parts[5]), float.Parse(parts[6])),
-                        Velocity = new Vector3(float.Parse(parts[7]), float.Parse(parts[8]), float.Parse(parts[9])),
-                        SteeringAngle = float.Parse(parts[10]),
-                        Speed = float.Parse(parts[11])
+                        Time = float.Parse(parts[0], CultureInfo.InvariantCulture),
+                        Position = new Vector3(
+                            float.Parse(parts[1], CultureInfo.InvariantCulture),
+                            float.Parse(parts[2], CultureInfo.InvariantCulture),
+                            float.Parse(parts[3], CultureInfo.InvariantCulture)),
+                        Rotation = new Vector3(
+                            float.Parse(parts[4], CultureInfo.InvariantCulture),
+                            float.Parse(parts[5], CultureInfo.InvariantCulture),
+                            float.Parse(parts[6], CultureInfo.InvariantCulture)),
+                        Velocity = new Vector3(
+                            float.Parse(parts[7], CultureInfo.InvariantCulture),
+                            float.Parse(parts[8], CultureInfo.InvariantCulture),
+                            float.Parse(parts[9], CultureInfo.InvariantCulture)),
+                        SteeringAngle = float.Parse(parts[10], CultureInfo.InvariantCulture),
+                        Speed = float.Parse(parts[11], CultureInfo.InvariantCulture)
                     };
                     frames.Add(f);
                 }

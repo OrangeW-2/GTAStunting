@@ -17,16 +17,27 @@ namespace GTAStunting
         #region Fields
 
         // State
-        private static int notification_id;
-        private static bool should_notify;
         private static bool time_frozen;
         private static bool ghost_town;
-        private static bool invulnerable;
+        private static int invulnerableState; // 0 = off, 1 = player only, 2 = player + vehicle
         private static bool unnoticable;
         private static bool wasRecording = false;
         private static bool showActionReplayWarning = false;
         private static bool enableActionReplayWarning = true;
+        public static bool AutoActionReplay = false;
         private static HashSet<int> boostVehicleHashes;
+
+        // Feature Enable States (loaded from [Features] section)
+        public static bool TaxiBoostEnabled = false;
+        public static bool LinearSteeringEnabled = false;
+        public static bool GhostPlaybackEnabled = false;
+        public static bool SpeedGraphEnabled = true;
+        public static bool SpeedTrackerEnabled = true;
+        public static bool AttemptScrobblerEnabled = true;
+        public static bool JetpackEnabled = true;
+        public static bool TeleporterEnabled = true;
+        public static bool VehicleSpawnerEnabled = true;
+        public static bool VehiclePersistenceEnabled = true;
 
         // Keyboard Controls
         private Keys key_save;
@@ -60,6 +71,10 @@ namespace GTAStunting
         private Keys key_load_vehicle_config;
         private Keys key_linear_steering;
         private Keys key_ghost_record;
+        private Keys key_scrobble_toggle;
+        private Keys key_scrobble_save;
+        private Keys key_scrobble_load;
+        private Keys key_marker;
 
         // Controller Bindings
         private GTA.Control controllerSave;
@@ -108,12 +123,15 @@ namespace GTAStunting
             Ped ped = player?.Character;
             if (ped == null || !ped.Exists()) return;
 
-            // Update subsystems
             SpeedTracker.RecordTick();
             SpeedGraph.Update();
             SpeedGraph.Draw();
             SteeringManager.Update();
             GhostRecorder.Update();
+            AttemptScrobbler.Update();
+            AttemptScrobbler.Draw();
+            WorldMarker.Draw();
+            NotificationManager.DrawNotifications();
 
             bool isRecording = Function.Call<bool>((Hash)0x1897CA71995A90B4); // IS_REPLAY_RECORDING
             
@@ -136,7 +154,6 @@ namespace GTAStunting
             Teleporter.OnTick();
             UpdateInputState();
 
-            // Control-based save/load from [Controls] section (keyboard mapped to GTA.Control)
             if (control_save != ControlNone && IsInputJustActive(control_save) && IsModifierMet(key_save_modifier))
             {
                 Entity entity = GetControlledEntity();
@@ -147,10 +164,8 @@ namespace GTAStunting
                 Teleporter.Load(ped);
             }
 
-            // Controller-specific bindings from [Controller] section (only when using gamepad)
             if (Game.LastInputMethod == InputMethod.GamePad)
             {
-                // Skip if same as control_save/control_load to prevent double-triggering
                 if (controllerSave != control_save)
                 {
                     bool saveModMet = (controllerSaveModifier == ControlNone) || IsInputActive(controllerSaveModifier);
@@ -171,13 +186,11 @@ namespace GTAStunting
                 }
             }
 
-            // Keep weather synced when time is frozen
             if (time_frozen && World.NextWeather != World.Weather)
             {
                 World.NextWeather = World.Weather;
             }
 
-            // Ghost town - remove traffic and peds
             if (ghost_town)
             {
                 Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0);
@@ -185,7 +198,6 @@ namespace GTAStunting
                 Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0);
             }
 
-            // Jetpack movement
             if (Jetpack.is_active)
             {
                 Vector3 direction = Vector3.Zero;
@@ -200,31 +212,27 @@ namespace GTAStunting
                 }
             }
 
-            // Taxi boost handling
-            Vehicle currentVehicle = ped.CurrentVehicle;
-            if (currentVehicle != null && currentVehicle.Exists() && boostVehicleHashes.Contains(currentVehicle.Model.Hash))
+            if (TaxiBoostEnabled)
             {
-                if (TaxiBoost.boosting)
-                    TaxiBoost.HandleWallStick(currentVehicle);
-
-                if (Game.IsControlEnabled(GTA.Control.VehicleHeadlight))
-                    Game.DisableControlThisFrame(GTA.Control.VehicleHeadlight);
-
-                if (!TaxiBoost.boosting && Game.IsControlJustPressed(GTA.Control.VehicleHeadlight))
+                Vehicle currentVehicle = ped.CurrentVehicle;
+                if (currentVehicle != null && currentVehicle.Exists() && boostVehicleHashes.Contains(currentVehicle.Model.Hash))
                 {
-                    TaxiBoost.Boost();
-                    return;
-                }
+                    if (Game.IsControlEnabled(GTA.Control.VehicleHeadlight))
+                        Game.DisableControlThisFrame(GTA.Control.VehicleHeadlight);
 
-                if (TaxiBoost.boosting && Game.IsControlJustReleased(GTA.Control.VehicleHeadlight))
-                    TaxiBoost.StopBoost();
+                    if (!TaxiBoost.boosting && Game.IsControlJustPressed(GTA.Control.VehicleHeadlight))
+                    {
+                        TaxiBoost.Boost();
+                        return;
+                    }
+
+                    if (TaxiBoost.boosting && Game.IsControlJustReleased(GTA.Control.VehicleHeadlight))
+                        TaxiBoost.StopBoost();
+                }
             }
         }
 
-        private void OnKeyDown(object sender, KeyEventArgs e)
-        {
-            // Currently unused, but required for event subscription
-        } 
+        private void OnKeyDown(object sender, KeyEventArgs e) { }
 
         private void OnKeyUp(object sender, KeyEventArgs e)
         {
@@ -232,43 +240,39 @@ namespace GTAStunting
             Ped ped = player?.Character;
             if (ped == null || !ped.Exists()) return;
 
-            // Teleporter controls
-            if (key_save != Keys.None && e.KeyCode == key_save && IsModifierMet(key_save_modifier))
+            if (TeleporterEnabled)
             {
-                Entity entity = GetControlledEntity();
-                if (entity != null) Teleporter.Save(entity);
-                return;
+                if (key_save != Keys.None && e.KeyCode == key_save && IsModifierMet(key_save_modifier))
+                {
+                    Entity entity = GetControlledEntity();
+                    if (entity != null) Teleporter.Save(entity);
+                    return;
+                }
+                if (key_load != Keys.None && e.KeyCode == key_load && IsModifierMet(key_load_modifier)) { Teleporter.Load(ped); return; }
             }
-            if (key_load != Keys.None && e.KeyCode == key_load && IsModifierMet(key_load_modifier)) { Teleporter.Load(ped); return; }
-            if (e.KeyCode == key_save_momentum)
+            if (TeleporterEnabled)
             {
-                Entity entity = GetControlledEntity();
-                if (entity != null) Teleporter.Save(entity);
-                return;
+                if (e.KeyCode == key_save_momentum)
+                {
+                    Entity entity = GetControlledEntity();
+                    if (entity != null) Teleporter.Save(entity);
+                    return;
+                }
+                if (e.KeyCode == key_load_momentum) { Teleporter.LoadWithSpeed(ped); return; }
+                if (e.KeyCode == key_save_second_vehicle) { Teleporter.SaveSecondVehicle(); return; }
+                if (e.KeyCode == key_save_second_position) { Teleporter.SaveSecondPosition(); return; }
             }
-            if (e.KeyCode == key_load_momentum) { Teleporter.LoadWithSpeed(ped); return; }
-            if (e.KeyCode == key_save_second_vehicle) { Teleporter.SaveSecondVehicle(); return; }
-            if (e.KeyCode == key_save_second_position) { Teleporter.SaveSecondPosition(); return; }
 
-            // Spawner and utilities
-            if (e.KeyCode == key_spawn) { VehicleSpawner.Spawner(""); return; }
-            if (e.KeyCode == key_jetpack) { Jetpack.Toggle(); return; }
+            if (VehicleSpawnerEnabled && e.KeyCode == key_spawn) { VehicleSpawner.Spawner(""); return; }
+            if (JetpackEnabled && e.KeyCode == key_jetpack) { Jetpack.Toggle(); return; }
             if (e.KeyCode == key_noticable) { ToggleNoticable(); return; }
             if (e.KeyCode == key_vulnerable) { ToggleVulnerable(); return; }
             if (e.KeyCode == key_time) { ToggleTimeFreeze(); return; }
             if (e.KeyCode == key_ghosttown) { ToggleGhostTown(); return; }
             if (e.KeyCode == key_weather) { CycleWeather(); return; }
 
-            // Speed tracking controls
             if (e.KeyCode == key_export_data) { SpeedTracker.ExportToCSV(); return; }
-            if (e.KeyCode == key_clear_attempts)
-            {
-                GhostRecorder.Clear();
-                Notify("Ghost Recording Cleared");
-                return;
-            }
-            if (e.KeyCode == key_show_stats) { SpeedTracker.ShowStats(); return; }
-            if (e.KeyCode == key_toggle_graph) { SpeedGraph.Toggle(); return; }
+            if (SpeedGraphEnabled && e.KeyCode == key_toggle_graph) { SpeedGraph.Toggle(); return; }
             if (e.KeyCode == key_save_ghost) { SpeedTracker.SaveLastAttempt(); return; }
             if (e.KeyCode == key_import_ghosts)
             {
@@ -277,56 +281,62 @@ namespace GTAStunting
                 return;
             }
 
-            // Vehicle config controls
-            if (e.KeyCode == key_save_vehicle_config)
+            if (VehiclePersistenceEnabled)
             {
-                Ped character = Game.Player.Character;
-                if (character.IsInVehicle())
+                if (e.KeyCode == key_save_vehicle_config)
                 {
-                    string input = Game.GetUserInput("");
-                    if (!string.IsNullOrEmpty(input))
-                        VehiclePersistence.SaveVehicle(character.CurrentVehicle, input);
+                    Ped character = Game.Player.Character;
+                    if (character.IsInVehicle())
+                    {
+                        string input = Game.GetUserInput("");
+                        if (!string.IsNullOrEmpty(input))
+                            VehiclePersistence.SaveVehicle(character.CurrentVehicle, input);
+                    }
+                    else
+                    {
+                        Notify("Must be in a vehicle!");
+                    }
+                    return;
                 }
-                else
+
+                if (e.KeyCode == key_load_vehicle_config)
                 {
-                    Notify("Must be in a vehicle!");
+                    Ped character = Game.Player.Character;
+                    if (character.IsInVehicle())
+                    {
+                        string input = Game.GetUserInput("");
+                        if (!string.IsNullOrEmpty(input))
+                            VehiclePersistence.LoadVehicle(character.CurrentVehicle, input);
+                    }
+                    else
+                    {
+                        Notify("Must be in a vehicle!");
+                    }
+                    return;
                 }
-                return;
             }
 
-            if (e.KeyCode == key_load_vehicle_config)
-            {
-                Ped character = Game.Player.Character;
-                if (character.IsInVehicle())
-                {
-                    string input = Game.GetUserInput("");
-                    if (!string.IsNullOrEmpty(input))
-                        VehiclePersistence.LoadVehicle(character.CurrentVehicle, input);
-                }
-                else
-                {
-                    Notify("Must be in a vehicle!");
-                }
-                return;
-            }
+            if (LinearSteeringEnabled && e.KeyCode == key_linear_steering) { SteeringManager.Toggle(); return; }
+            if (GhostPlaybackEnabled && e.KeyCode == key_ghost_record) { GhostRecorder.ToggleRecording(); return; }
+            if (e.KeyCode == key_marker) { WorldMarker.Toggle(); return; }
 
-            // Other toggles
-            if (e.KeyCode == key_linear_steering) { SteeringManager.Toggle(); return; }
-            if (e.KeyCode == key_ghost_record) { GhostRecorder.ToggleRecording(); return; }
+            if (AttemptScrobblerEnabled)
+            {
+                if (e.KeyCode == key_scrobble_save) { ScrobbleCheckpoint.SaveCurrentPosition(); return; }
+                if (e.KeyCode == key_scrobble_load) { ScrobbleCheckpoint.LoadSavedCheckpoint(); return; }
+                if (e.KeyCode == key_scrobble_toggle) { AttemptScrobbler.Enter(); return; }
+            }
         }
 
         private void OnAborted(object sender, EventArgs e)
         {
-            should_notify = false;
-
-            // Clean up state on script abort
+            NotificationManager.SetEnabled(false);
             if (time_frozen) ToggleTimeFreeze();
             if (ghost_town) ToggleGhostTown();
             if (unnoticable) ToggleNoticable();
-            if (invulnerable) ToggleVulnerable();
+            if (invulnerableState > 0) { invulnerableState = 0; ToggleVulnerable(); invulnerableState = 0; }
             if (Jetpack.is_active) Jetpack.Toggle();
 
-            // Delete spawned vehicles
             foreach (Vehicle v in VehicleSpawner.vehicles)
             {
                 if (v != null) v.Delete();
@@ -339,6 +349,17 @@ namespace GTAStunting
 
         private void LoadSettings(ScriptSettings settings)
         {
+            TaxiBoostEnabled = settings.GetValue("Features", "TaxiBoost", false);
+            LinearSteeringEnabled = settings.GetValue("Features", "LinearSteering", false);
+            GhostPlaybackEnabled = settings.GetValue("Features", "GhostPlayback", false);
+            SpeedGraphEnabled = settings.GetValue("Features", "SpeedGraph", true);
+            SpeedTrackerEnabled = settings.GetValue("Features", "SpeedTracker", true);
+            AttemptScrobblerEnabled = settings.GetValue("Features", "AttemptScrobbler", true);
+            JetpackEnabled = settings.GetValue("Features", "Jetpack", true);
+            TeleporterEnabled = settings.GetValue("Features", "Teleporter", true);
+            VehicleSpawnerEnabled = settings.GetValue("Features", "VehicleSpawner", true);
+            VehiclePersistenceEnabled = settings.GetValue("Features", "VehiclePersistence", true);
+
             ParseHybrid(settings, "Controls", "Save Position", "Y", out key_save, out control_save);
             ParseHybrid(settings, "Controls", "Load Position", "E", out key_load, out control_load);
             Enum.TryParse(settings.GetValue("Controls", "Save with Speed", "OemCloseBrackets"), out key_save_momentum);
@@ -346,7 +367,6 @@ namespace GTAStunting
             Enum.TryParse(settings.GetValue("Controls", "Save Second Vehicle", "N"), out key_save_second_vehicle);
             Enum.TryParse(settings.GetValue("Controls", "Save Second Position", "M"), out key_save_second_position);
 
-            // Utilities
             Enum.TryParse(settings.GetValue("Controls", "Spawn Vehicle", "J"), out key_spawn);
             Enum.TryParse(settings.GetValue("Controls", "Toggle Jetpack", "B"), out key_jetpack);
             Enum.TryParse(settings.GetValue("Controls", "Toggle Noticable", "K"), out key_noticable);
@@ -355,13 +375,11 @@ namespace GTAStunting
             Enum.TryParse(settings.GetValue("Controls", "Toggle Ghost Town", "O"), out key_ghosttown);
             Enum.TryParse(settings.GetValue("Controls", "Cycle Weather", "U"), out key_weather);
 
-            // Jetpack
             Enum.TryParse(settings.GetValue("Controls", "Jetpack Forward", "W"), out key_jetpack_forward);
             Enum.TryParse(settings.GetValue("Controls", "Jetpack Backward", "S"), out key_jetpack_backward);
             Enum.TryParse(settings.GetValue("Controls", "Jetpack Up", "Space"), out key_jetpack_up);
             Enum.TryParse(settings.GetValue("Controls", "Jetpack Down", "C"), out key_jetpack_down);
 
-            // Speed tracking
             Enum.TryParse(settings.GetValue("Controls", "Export Data", "F5"), out key_export_data);
             Enum.TryParse(settings.GetValue("Controls", "Clear Attempts", "F6"), out key_clear_attempts);
             Enum.TryParse(settings.GetValue("Controls", "Show Stats", "F7"), out key_show_stats);
@@ -369,15 +387,17 @@ namespace GTAStunting
             Enum.TryParse(settings.GetValue("Controls", "Save Ghost", "F8"), out key_save_ghost);
             Enum.TryParse(settings.GetValue("Controls", "Import Ghosts", "F9"), out key_import_ghosts);
 
-            // Vehicle config
             Enum.TryParse(settings.GetValue("Controls", "Save Vehicle Config", "F10"), out key_save_vehicle_config);
             Enum.TryParse(settings.GetValue("Controls", "Load Vehicle Config", "F11"), out key_load_vehicle_config);
 
-            // Other
             Enum.TryParse(settings.GetValue("Controls", "Toggle Linear Steering", "F12"), out key_linear_steering);
             Enum.TryParse(settings.GetValue("Controls", "Ghost Record", "T"), out key_ghost_record);
 
-            // Controller bindings
+            Enum.TryParse(settings.GetValue("Controls", "Scrobble Toggle", "OemQuestion"), out key_scrobble_toggle);
+            Enum.TryParse(settings.GetValue("Controls", "Scrobble Save", "Oemcomma"), out key_scrobble_save);
+            Enum.TryParse(settings.GetValue("Controls", "Scrobble Load", "OemPeriod"), out key_scrobble_load);
+            Enum.TryParse(settings.GetValue("Controls", "Toggle Marker", "P"), out key_marker);
+
             GTA.Control ParseControl(string section, string key, string defaultName)
             {
                  string val = settings.GetValue(section, key, defaultName);
@@ -398,30 +418,38 @@ namespace GTAStunting
                 string val = s.GetValue(section, key, defaultVal);
                 outKey = Keys.None;
                 outControl = ControlNone;
-
-                // Try Key First
                 if (Enum.TryParse(val, true, out Keys k) && k != Keys.None)
                 {
                     outKey = k;
                     return;
                 }
-                
-                // Try Control Second
                 if (Enum.TryParse(val, true, out GTA.Control c))
                 {
                     outControl = c;
                     return;
                 }
-                
-                // Fallback to default if everything failed
+
                 if (Enum.TryParse(defaultVal, true, out Keys defK)) outKey = defK;
                 else if (Enum.TryParse(defaultVal, true, out GTA.Control defC)) outControl = defC;
             }
 
-            // Default states
             if (settings.GetValue("Defaults", "Frozen Time", false)) ToggleTimeFreeze();
             if (settings.GetValue("Defaults", "Ghost Town", false)) ToggleGhostTown();
-            if (settings.GetValue("Defaults", "Invulnerable", false)) ToggleVulnerable();
+            string invulnSetting = settings.GetValue("Defaults", "Invulnerable", "2");
+            if (int.TryParse(invulnSetting, out int invulnLevel))
+            {
+                invulnerableState = invulnLevel % 3;
+            }
+            else if (bool.TryParse(invulnSetting, out bool invulnBool) && invulnBool)
+            {
+                invulnerableState = 2;
+            }
+            if (invulnerableState > 0)
+            {
+                bool playerInvuln = invulnerableState >= 1;
+                bool vehicleInvuln = invulnerableState == 2;
+                Function.Call(Hash.SET_PLAYER_INVINCIBLE_BUT_HAS_REACTIONS, Game.Player, playerInvuln);
+            }
             if (settings.GetValue("Defaults", "Unnoticable", false)) ToggleNoticable();
 
             Weather weather;
@@ -431,8 +459,9 @@ namespace GTAStunting
             Function.Call(Hash.SET_CLOCK_TIME, settings.GetValue("Defaults", "Time of day", 12), 0, 0);
 
             Jetpack.LoadSettings(settings);
-            should_notify = settings.GetValue("UI", "Notify", true);
+            NotificationManager.SetEnabled(settings.GetValue("UI", "Notify", true));
             enableActionReplayWarning = settings.GetValue("UI", "ActionReplayWarning", true);
+            AutoActionReplay = settings.GetValue("Defaults", "AutoActionReplay", true);
         }
 
         #endregion
@@ -444,13 +473,7 @@ namespace GTAStunting
         /// </summary>
         public static void Notify(string message)
         {
-            if (should_notify)
-            {
-#pragma warning disable CS0618 // Type or member is obsolete
-                Notification.Hide(notification_id);
-                notification_id = Notification.Show(message, false);
-#pragma warning restore CS0618 // Type or member is obsolete
-            }
+            NotificationManager.Show(message);
         }
 
         /// <summary>
@@ -527,7 +550,20 @@ namespace GTAStunting
             string path = Path.ChangeExtension(Filename, ".ini");
             if (File.Exists(path)) return;
 
-            string defaults = @"[Controls]
+            string defaults = @"[Features]
+;Feature toggles - set to false to completely disable a feature
+TaxiBoost=false
+LinearSteering=false
+GhostPlayback=false
+SpeedGraph=true
+SpeedTracker=true
+AttemptScrobbler=true
+Jetpack=true
+Teleporter=true
+VehicleSpawner=true
+VehiclePersistence=true
+
+[Controls]
 Save Position=Y
 Save Position Modifier=None
 Load Position=E
@@ -557,6 +593,10 @@ Save Vehicle Config=F10
 Load Vehicle Config=F11
 Toggle Linear Steering=F12
 Ghost Record=T
+Scrobble Toggle=OemQuestion
+Scrobble Save=Oemcomma
+Scrobble Load=OemPeriod
+Toggle Marker=P
 
 [Controller]
 ;Teleport save and loading!
@@ -569,10 +609,12 @@ LoadModifier=None
 [Defaults]
 Frozen Time=True
 Ghost Town=True
-Invulnerable=True
+;Invulnerable: 0=Off, 1=Player Only, 2=Player+Vehicle
+Invulnerable=2
 Unnoticable=True
 Weather=ExtraSunny
 Time of day=12
+AutoActionReplay=True
 
 [Jetpack]
 Speed=10
@@ -599,7 +641,7 @@ ActionReplayWarning=true";
 
         #region Toggle Methods
 
-        private static void DrawText(string text, float x, float y, float scale, int r, int g, int b)
+        public static void DrawText(string text, float x, float y, float scale, int r, int g, int b)
         {
             Function.Call(Hash.SET_TEXT_FONT, 4);
             Function.Call(Hash.SET_TEXT_SCALE, scale, scale);
@@ -634,9 +676,22 @@ ActionReplayWarning=true";
 
         private static void ToggleVulnerable()
         {
-            invulnerable = !invulnerable;
-            Function.Call(Hash.SET_PLAYER_INVINCIBLE_BUT_HAS_REACTIONS, Game.Player, invulnerable);
-            Notify(invulnerable ? "Invulnerable" : "Vulnerable");
+            invulnerableState = (invulnerableState + 1) % 3;
+            
+            bool playerInvuln = invulnerableState >= 1;
+            bool vehicleInvuln = invulnerableState == 2;
+            
+            Function.Call(Hash.SET_PLAYER_INVINCIBLE_BUT_HAS_REACTIONS, Game.Player, playerInvuln);
+            
+            Vehicle veh = Game.Player.Character.CurrentVehicle;
+            if (veh != null && veh.Exists())
+            {
+                Function.Call(Hash.SET_ENTITY_PROOFS, veh.Handle, vehicleInvuln, false, vehicleInvuln, vehicleInvuln, false, false, 0, false);
+                Function.Call(Hash.SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED, veh.Handle, !vehicleInvuln);
+            }
+            
+            string[] stateNames = { "Vulnerable", "Invulnerable (Player Only)", "Invulnerable (Player + Vehicle)" };
+            Notify(stateNames[invulnerableState]);
         }
 
         private static void ToggleNoticable()
@@ -647,6 +702,20 @@ ActionReplayWarning=true";
             Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player, !unnoticable);
             Game.MaxWantedLevel = unnoticable ? 0 : 5;
             Notify(unnoticable ? "Unnoticable" : "Noticable");
+        }
+
+        #endregion
+        #region Debug Helpers
+
+        public static void RestartActionReplay()
+        {
+            if (!AutoActionReplay) return;
+
+            Function.Call((Hash)0x88BB3507ED41A240); // CANCEL_REPLAY_RECORDING
+            Script.Yield();
+            
+            // START_REPLAY_RECORDING = 0xC3AC2FFF9612AC81 (Mode 0 = Action Replay, like F2)
+            Function.Call((Hash)0xC3AC2FFF9612AC81, 0);
         }
 
         #endregion

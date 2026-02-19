@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Xml.Serialization;
 using GTA;
+using GTA.Math;
+using GTA.Native;
 
 namespace GTAStunting
 {
@@ -43,15 +46,14 @@ namespace GTAStunting
                 WheelType = (int)veh.Mods.WheelType,
                 Livery = veh.Mods.Livery,
                 PlateText = veh.Mods.LicensePlate,
-                PlateStyle = (int)veh.Mods.LicensePlateStyle
+                PlateStyle = (int)veh.Mods.LicensePlateStyle,
+                Alpha = veh.Opacity
             };
 
-            // Collect mods - must install mod kit first to read mods correctly
             veh.Mods.InstallModKit();
             foreach (object obj in Enum.GetValues(typeof(VehicleModType)))
             {
                 VehicleModType modType = (VehicleModType)obj;
-                // Only check if this vehicle has this mod slot
                 if (veh.Mods[modType].Count > 0)
                 {
                     int index = veh.Mods[modType].Index;
@@ -62,7 +64,6 @@ namespace GTAStunting
                 }
             }
 
-            // Collect toggle mods
             foreach (object obj in Enum.GetValues(typeof(VehicleToggleModType)))
             {
                 VehicleToggleModType modType = (VehicleToggleModType)obj;
@@ -72,7 +73,6 @@ namespace GTAStunting
                 }
             }
 
-            // Collect extras
             for (int i = 0; i < 15; i++)
             {
                 if (veh.IsExtraOn(i))
@@ -83,7 +83,6 @@ namespace GTAStunting
             {
                 string path = Path.Combine(ConfigFolder, filename + ".xml");
 
-                // Refuse to overwrite existing file
                 if (File.Exists(path))
                 {
                     GTAS.Notify("Config already exists: " + filename + " - use different name!");
@@ -127,9 +126,8 @@ namespace GTAStunting
                 }
 
                 if (veh.Model.Hash != data.ModelHash)
-                    GTAS.Notify($"Warning: Applying {data.Name} config to {veh.LocalizedName}");
+                    GTAS.Notify($"Applying {data.Name} config to {veh.LocalizedName}");
 
-                // Apply configuration
                 veh.Mods.InstallModKit();
                 veh.Mods.WheelType = (VehicleWheelType)data.WheelType;
                 veh.Mods.PrimaryColor = (VehicleColor)data.PrimaryColor;
@@ -143,7 +141,18 @@ namespace GTAStunting
                 veh.Mods.LicensePlate = data.PlateText;
                 veh.Mods.LicensePlateStyle = (LicensePlateStyle)data.PlateStyle;
 
-                // Apply mods
+                // Reset all mod slots to stock before applying saved mods.
+                // Without this, vehicles with default mods (e.g., Phariah spoiler)
+                // would keep those mods if they weren't in the saved config.
+                foreach (object obj in Enum.GetValues(typeof(VehicleModType)))
+                {
+                    VehicleModType modType = (VehicleModType)obj;
+                    if (veh.Mods[modType].Count > 0)
+                    {
+                        veh.Mods[modType].Index = -1;
+                    }
+                }
+
                 foreach (ModItem mod in data.Mods)
                 {
                     VehicleModType modType = (VehicleModType)mod.ModType;
@@ -154,14 +163,12 @@ namespace GTAStunting
                     }
                 }
 
-                // Apply toggles
                 foreach (ToggleItem toggle in data.Toggles)
                 {
                     VehicleToggleModType modType = (VehicleToggleModType)toggle.ModType;
                     veh.Mods[modType].IsInstalled = toggle.IsActive;
                 }
 
-                // Reset and apply extras
                 for (int i = 0; i < 15; i++)
                 {
                     if (veh.ExtraExists(i))
@@ -173,6 +180,11 @@ namespace GTAStunting
                         veh.ToggleExtra(extra, true);
                 }
 
+                if (data.Alpha < 255)
+                    veh.Opacity = data.Alpha;
+                else
+                    Function.Call(Hash.RESET_ENTITY_ALPHA, veh.Handle);
+
                 GTAS.Notify("Vehicle loaded!");
             }
             catch (Exception ex)
@@ -180,5 +192,6 @@ namespace GTAStunting
                 GTAS.Notify("Load failed: " + ex.Message);
             }
         }
+
     }
 }

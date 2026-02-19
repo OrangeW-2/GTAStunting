@@ -99,6 +99,8 @@ namespace GTAStunting
 
             if (Game.IsKeyPressed(Keys.ShiftKey))
                 calculatedSpeed *= 0.01f;
+            else if (Game.IsKeyPressed(Keys.ControlKey))
+                calculatedSpeed = 25f; // 90 km/h
 
             if (calculatedSpeed > speed_max)
                 calculatedSpeed = speed_max;
