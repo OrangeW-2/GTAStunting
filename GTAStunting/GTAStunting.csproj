@@ -83,6 +83,7 @@
     <Compile Include="Teleporter.cs" />
     <Compile Include="ToggleItem.cs" />
     <Compile Include="Transform.cs" />
+    <Compile Include="VehicleAbilityRefill.cs" />
     <Compile Include="VehicleData.cs" />
     <Compile Include="VehiclePersistence.cs" />
     <Compile Include="NotificationManager.cs" />
