@@ -248,6 +248,7 @@ namespace GTAStunting
                 Function.Call(Hash.STOP_ENTITY_FIRE, ped.Handle);
                 
                 TeleportVehicle(v, pt);
+                VehicleAbilityRefill.Refill(v);
 
                 primaryTeleportedVehicle = lastTeleportedVehicle;
                 primaryAngleFixFrames = angleFixFrames;
@@ -318,6 +319,8 @@ namespace GTAStunting
 
         public static void OnTick()
         {
+            VehicleAbilityRefill.OnTick();
+
             if (speedTeleportFixFrames > 0)
             {
                 speedTeleportFixFrames--;
